@@ -1,3 +1,4 @@
+
 package com.minotes.app
 
 import android.Manifest
@@ -11,6 +12,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -25,6 +28,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
@@ -60,7 +64,8 @@ data class Note(
 )
 
 private val XiaomiYellow = Color(0xFFFFC400)
-private const val CHANNEL_ID = "mi_notes_reminders"
+private const val CHANNEL_ID = "mi_notes_alarm_v2"
+private const val ACTION_SNOOZE = "com.minotes.app.SNOOZE"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -71,78 +76,182 @@ class MainActivity : ComponentActivity() {
 
     private fun createReminderChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val alarmSound = RingtoneManager.getDefaultUri(
+                RingtoneManager.TYPE_ALARM
+            )
+            val audioAttributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+
             val channel = NotificationChannel(
-                CHANNEL_ID, "Pengingat MI Notes", NotificationManager.IMPORTANCE_HIGH
-            ).apply { description = "Pengingat untuk catatan dan tugas" }
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+                CHANNEL_ID,
+                "Alarm MI Catatan",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Alarm untuk catatan dan tugas MI Catatan"
+                setSound(alarmSound, audioAttributes)
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 500, 300, 500)
+            }
+
+            getSystemService(NotificationManager::class.java)
+                .createNotificationChannel(channel)
         }
     }
 }
 
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val title = intent.getStringExtra("title") ?: "Pengingat MI Notes"
-        val body = intent.getStringExtra("body") ?: "Jangan lupa membuka catatanmu."
+        val noteId = intent.getLongExtra("noteId", 1L)
+        val title = intent.getStringExtra("title") ?: "Alarm MI Catatan"
+        val body = intent.getStringExtra("body") ?: "Waktunya mengerjakan tugasmu."
+
+        if (intent.action == ACTION_SNOOZE) {
+            val snoozedIntent = Intent(context, ReminderReceiver::class.java).apply {
+                putExtra("title", title)
+                putExtra("body", body)
+                putExtra("noteId", noteId)
+            }
+            val pending = PendingIntent.getBroadcast(
+                context,
+                noteId.hashCode(),
+                snoozedIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val newTime = System.currentTimeMillis() + 5 * 60 * 1000L
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                !alarm.canScheduleExactAlarms()
+            ) {
+                alarm.setAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP, newTime, pending
+                )
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                alarm.setExactAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP, newTime, pending
+                )
+            } else {
+                alarm.setExact(AlarmManager.RTC_WAKEUP, newTime, pending)
+            }
+
+            val manager = context.getSystemService(
+                Context.NOTIFICATION_SERVICE
+            ) as NotificationManager
+            manager.cancel(noteId.hashCode())
+            return
+        }
+
+        val snoozeIntent = Intent(context, ReminderReceiver::class.java).apply {
+            action = ACTION_SNOOZE
+            putExtra("title", title)
+            putExtra("body", body)
+            putExtra("noteId", noteId)
+        }
+        val snoozePending = PendingIntent.getBroadcast(
+            context,
+            noteId.hashCode() + 1,
+            snoozeIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(title)
             .setContentText(body.ifBlank { "Waktunya mengerjakan tugasmu." })
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setAutoCancel(true)
+            .setVibrate(longArrayOf(0, 500, 300, 500))
+            .addAction(
+                android.R.drawable.ic_menu_recent_history,
+                "Tunda 5 menit",
+                snoozePending
+            )
             .build()
-        val manager = ContextCompat.getSystemService(context, NotificationManager::class.java)
-        manager?.notify((intent.getLongExtra("noteId", 1L) % Int.MAX_VALUE).toInt(), notification)
+
+        val manager = ContextCompat.getSystemService(
+            context, NotificationManager::class.java
+        )
+        manager?.notify(noteId.hashCode(), notification)
     }
 }
 
 private fun scheduleReminder(context: Context, note: Note) {
     val whenAt = note.reminderAt ?: return
     if (whenAt <= System.currentTimeMillis()) return
+
     val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
     val intent = Intent(context, ReminderReceiver::class.java).apply {
-        putExtra("title", note.title.ifBlank { "Pengingat MI Notes" })
+        putExtra("title", note.title.ifBlank { "Alarm MI Catatan" })
         putExtra("body", note.body)
         putExtra("noteId", note.id)
     }
+
     val pending = PendingIntent.getBroadcast(
-        context, note.id.hashCode(), intent,
+        context,
+        note.id.hashCode(),
+        intent,
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-        alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, whenAt, pending)
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        !alarm.canScheduleExactAlarms()
+    ) {
+        alarm.setAndAllowWhileIdle(
+            AlarmManager.RTC_WAKEUP, whenAt, pending
+        )
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        alarm.setExactAndAllowWhileIdle(
+            AlarmManager.RTC_WAKEUP, whenAt, pending
+        )
     } else {
-        alarm.set(AlarmManager.RTC_WAKEUP, whenAt, pending)
+        alarm.setExact(AlarmManager.RTC_WAKEUP, whenAt, pending)
     }
 }
 
 private fun cancelReminder(context: Context, noteId: Long) {
     val intent = Intent(context, ReminderReceiver::class.java)
     val pending = PendingIntent.getBroadcast(
-        context, noteId.hashCode(), intent,
+        context,
+        noteId.hashCode(),
+        intent,
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
-    (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(pending)
+    (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager)
+        .cancel(pending)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MiNotesApp() {
     val context = LocalContext.current
-    val activity = context as ComponentActivity
-    val prefs = remember { context.getSharedPreferences("mi_notes_local", 0) }
+    val prefs = remember {
+        context.getSharedPreferences("mi_notes_local", Context.MODE_PRIVATE)
+    }
     val gson = remember { Gson() }
-    val type = remember { object : TypeToken<MutableList<Note>>() {}.type }
+    val type = remember {
+        object : TypeToken<MutableList<Note>>() {}.type
+    }
+
     val notes = remember {
         mutableStateListOf<Note>().apply {
             val saved = prefs.getString("notes", null)
-            if (saved != null) runCatching { addAll(gson.fromJson<List<Note>>(saved, type)) }
+            if (saved != null) {
+                runCatching {
+                    addAll(gson.fromJson<List<Note>>(saved, type))
+                }
+            }
         }
     }
+
     var dark by remember { mutableStateOf(prefs.getBoolean("dark", true)) }
     var selected by remember { mutableStateOf("Semua") }
     var search by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<Note?>(null) }
     var showEditor by remember { mutableStateOf(false) }
+    var showQuickTask by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf<String?>(null) }
 
     val exportLauncher = rememberLauncherForActivityResult(
@@ -152,22 +261,30 @@ fun MiNotesApp() {
             context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
                 it.write(gson.toJson(notes.toList()))
             }
-            info = "Cadangan MI Notes berhasil disimpan."
-        }.onFailure { info = "Gagal menyimpan cadangan: ${it.message}" }
+            info = "Cadangan MI Catatan berhasil disimpan."
+        }.onFailure {
+            info = "Gagal menyimpan: ${it.message}"
+        }
     }
+
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) runCatching {
-            val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            val json = context.contentResolver.openInputStream(uri)
+                ?.bufferedReader()?.use { it.readText() }
                 ?: error("File tidak dapat dibaca")
             val restored: List<Note> = gson.fromJson(json, type)
             notes.clear()
             notes.addAll(restored)
-            notes.forEach { it.reminderAt?.let { _ -> scheduleReminder(context, it) } }
+            notes.forEach { note ->
+                note.reminderAt?.let { scheduleReminder(context, note) }
+            }
             prefs.edit().putString("notes", gson.toJson(notes.toList())).apply()
             info = "Cadangan berhasil dipulihkan."
-        }.onFailure { info = "File cadangan tidak valid: ${it.message}" }
+        }.onFailure {
+            info = "File cadangan tidak valid: ${it.message}"
+        }
     }
 
     val bg = if (dark) Color(0xFF101114) else Color(0xFFF5F5F5)
@@ -181,44 +298,78 @@ fun MiNotesApp() {
 
     MaterialTheme(
         colorScheme = if (dark) darkColorScheme(
-            primary = XiaomiYellow, background = bg, surface = surface,
-            onBackground = fg, onSurface = fg
+            primary = XiaomiYellow,
+            background = bg,
+            surface = surface,
+            onBackground = fg,
+            onSurface = fg
         ) else lightColorScheme(
-            primary = Color(0xFFE5A900), background = bg, surface = surface,
-            onBackground = fg, onSurface = fg
+            primary = Color(0xFFE5A900),
+            background = bg,
+            surface = surface,
+            onBackground = fg,
+            onSurface = fg
         )
     ) {
         Scaffold(
             containerColor = bg,
             topBar = {
-                Column(Modifier.background(bg).padding(horizontal = 18.dp, vertical = 10.dp)) {
+                Column(
+                    Modifier.background(bg)
+                        .padding(horizontal = 18.dp, vertical = 10.dp)
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Catatan", style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold, color = fg, modifier = Modifier.weight(1f))
-                        IconButton(onClick = { exportLauncher.launch("MI-Notes-Cadangan.json") }) {
-                            Icon(Icons.Default.CloudUpload, contentDescription = "Cadangkan", tint = muted)
+                        Text(
+                            "Catatan",
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = fg,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                exportLauncher.launch("MI-Notes-Cadangan.json")
+                            }
+                        ) {
+                            Icon(Icons.Default.CloudUpload, "Cadangkan", tint = muted)
                         }
-                        IconButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/*")) }) {
-                            Icon(Icons.Default.CloudDownload, contentDescription = "Pulihkan", tint = muted)
+                        IconButton(
+                            onClick = {
+                                importLauncher.launch(
+                                    arrayOf("application/json", "text/*")
+                                )
+                            }
+                        ) {
+                            Icon(Icons.Default.CloudDownload, "Pulihkan", tint = muted)
                         }
                         IconButton(onClick = {
                             dark = !dark
                             prefs.edit().putBoolean("dark", dark).apply()
-                        }) { Icon(Icons.Default.Settings, contentDescription = "Tema", tint = muted) }
+                        }) {
+                            Icon(Icons.Default.Settings, "Tema", tint = muted)
+                        }
                     }
-                    Spacer(Modifier.height(10.dp))
+
                     OutlinedTextField(
-                        value = search, onValueChange = { search = it },
+                        value = search,
+                        onValueChange = { search = it },
                         modifier = Modifier.fillMaxWidth(),
                         placeholder = { Text("Cari catatan") },
                         leadingIcon = { Icon(Icons.Default.Search, null) },
-                        singleLine = true, shape = RoundedCornerShape(16.dp)
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp)
                     )
-                    Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+                    Spacer(Modifier.height(10.dp))
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         listOf("Semua", "Catatan", "Tugas", "Kutipan").forEach { tab ->
                             FilterChip(
-                                selected = selected == tab, onClick = { selected = tab },
+                                selected = selected == tab,
+                                onClick = { selected = tab },
                                 label = { Text(tab) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = XiaomiYellow,
@@ -227,13 +378,28 @@ fun MiNotesApp() {
                             )
                         }
                     }
+
+                    TextButton(
+                        onClick = { showQuickTask = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Check, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("＋ Tugas Cepat")
+                    }
                 }
             },
             floatingActionButton = {
                 FloatingActionButton(
-                    onClick = { editing = null; showEditor = true },
-                    containerColor = XiaomiYellow, contentColor = Color.Black
-                ) { Icon(Icons.Default.Add, contentDescription = "Tambah catatan") }
+                    onClick = {
+                        editing = null
+                        showEditor = true
+                    },
+                    containerColor = XiaomiYellow,
+                    contentColor = Color.Black
+                ) {
+                    Icon(Icons.Default.Add, "Tambah catatan")
+                }
             }
         ) { padding ->
             val visible = notes.filter {
@@ -241,166 +407,85 @@ fun MiNotesApp() {
                     (selected == "Tugas" && it.isTask) ||
                     (selected == "Catatan" && !it.isTask) ||
                     (selected == "Kutipan" && it.category == "Kutipan")) &&
-                (it.title.contains(search, true) || it.body.contains(search, true))
+                    (it.title.contains(search, true) ||
+                        it.body.contains(search, true))
             }.sortedByDescending { it.updated }
 
             if (visible.isEmpty()) {
-                Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                    Text(if (search.isBlank()) "Belum ada catatan\nTekan + untuk membuat catatan"
-                         else "Catatan tidak ditemukan", color = muted)
+                Box(
+                    Modifier.fillMaxSize().padding(padding),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        if (search.isBlank()) "Belum ada catatan\nTekan + untuk membuat catatan"
+                        else "Catatan tidak ditemukan",
+                        color = muted
+                    )
                 }
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().padding(padding),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 100.dp),
+                    contentPadding = PaddingValues(
+                        start = 16.dp, end = 16.dp, top = 4.dp, bottom = 100.dp
+                    ),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(visible, key = { it.id }) { note ->
                         Card(
                             modifier = Modifier.fillMaxWidth().clickable {
-                                editing = note; showEditor = true
+                                editing = note
+                                showEditor = true
                             },
                             shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(containerColor = surface)
+                            colors = CardDefaults.cardColors(
+                                containerColor = surface
+                            )
                         ) {
-                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 if (note.isTask) {
-                                    Checkbox(checked = note.done, onCheckedChange = { checked ->
-                                        val i = notes.indexOfFirst { it.id == note.id }
-                                        if (i >= 0) {
-                                            notes[i] = notes[i].copy(done = checked, updated = System.currentTimeMillis())
-                                            persist()
+                                    Checkbox(
+                                        checked = note.done,
+                                        onCheckedChange = { checked ->
+                                            val index = notes.indexOfFirst {
+                                                it.id == note.id
+                                            }
+                                            if (index >= 0) {
+                                                notes[index] = notes[index].copy(
+                                                    done = checked,
+                                                    updated = System.currentTimeMillis()
+                                                )
+                                                persist()
+                                            }
                                         }
-                                    })
+                                    )
                                 }
+
                                 Column(Modifier.weight(1f)) {
-                                    Text(note.title.ifBlank { "Tanpa judul" },
-                                        fontWeight = FontWeight.SemiBold, color = fg)
+                                    Text(
+                                        note.title.ifBlank { "Tanpa judul" },
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = fg
+                                    )
                                     if (note.body.isNotBlank()) {
                                         Spacer(Modifier.height(4.dp))
                                         Text(note.body, color = muted, maxLines = 2)
                                     }
                                     Spacer(Modifier.height(7.dp))
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(if (note.isTask) "Tugas" else note.category,
-                                            color = XiaomiYellow, style = MaterialTheme.typography.labelSmall)
-                                        if (note.reminderAt != null) {
+                                        Text(
+                                            if (note.isTask) "Tugas" else note.category,
+                                            color = XiaomiYellow,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                        note.reminderAt?.let { reminder ->
                                             Spacer(Modifier.width(8.dp))
-                                            Icon(Icons.Default.Notifications, null, tint = XiaomiYellow,
-                                                modifier = Modifier.size(14.dp))
-                                            Spacer(Modifier.width(3.dp))
-                                            Text(SimpleDateFormat("d MMM, HH:mm", Locale("id", "ID")).format(Date(note.reminderAt)),
-                                                color = muted, style = MaterialTheme.typography.labelSmall)
-                                        }
-                                    }
-                                }
-                                IconButton(onClick = {
-                                    cancelReminder(context, note.id)
-                                    notes.removeAll { it.id == note.id }; persist()
-                                }) { Icon(Icons.Default.Delete, null, tint = muted) }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (showEditor) {
-            var title by remember(editing?.id) { mutableStateOf(editing?.title ?: "") }
-            var body by remember(editing?.id) { mutableStateOf(editing?.body ?: "") }
-            var task by remember(editing?.id) { mutableStateOf(editing?.isTask ?: false) }
-            var category by remember(editing?.id) { mutableStateOf(editing?.category ?: "Catatan") }
-            var reminderAt by remember(editing?.id) { mutableStateOf(editing?.reminderAt) }
-
-            AlertDialog(
-                onDismissRequest = { showEditor = false },
-                title = { Text(if (editing == null) "Catatan baru" else "Edit catatan") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(title, { title = it }, label = { Text("Judul") }, singleLine = true)
-                        OutlinedTextField(body, { body = it }, label = { Text("Tulis sesuatu...") }, minLines = 4)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(task, { task = it })
-                            Text("Jadikan tugas")
-                        }
-                        if (!task) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf("Catatan", "Kutipan").forEach {
-                                    FilterChip(category == it, { category = it }, label = { Text(it) })
-                                }
-                            }
-                        }
-                        OutlinedButton(onClick = {
-                            val now = Calendar.getInstance()
-                            val initial = Calendar.getInstance().apply {
-                                reminderAt?.let { timeInMillis = it }
-                            }
-                            DatePickerDialog(
-                                context,
-                                { _, year, month, day ->
-                                    val chosen = Calendar.getInstance().apply {
-                                        set(Calendar.YEAR, year); set(Calendar.MONTH, month)
-                                        set(Calendar.DAY_OF_MONTH, day)
-                                        set(Calendar.HOUR_OF_DAY, initial.get(Calendar.HOUR_OF_DAY))
-                                        set(Calendar.MINUTE, initial.get(Calendar.MINUTE))
-                                        set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-                                    }
-                                    TimePickerDialog(context, { _, hour, minute ->
-                                        chosen.set(Calendar.HOUR_OF_DAY, hour)
-                                        chosen.set(Calendar.MINUTE, minute)
-                                        reminderAt = chosen.timeInMillis
-                                    }, initial.get(Calendar.HOUR_OF_DAY), initial.get(Calendar.MINUTE), true).show()
-                                },
-                                initial.get(Calendar.YEAR), initial.get(Calendar.MONTH), initial.get(Calendar.DAY_OF_MONTH)
-                            ).apply { datePicker.minDate = now.timeInMillis }.show()
-                        }, modifier = Modifier.fillMaxWidth()) {
-                            Icon(Icons.Default.Notifications, null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(reminderAt?.let {
-                                "Pengingat: " + SimpleDateFormat("d MMM yyyy, HH:mm", Locale("id", "ID")).format(Date(it))
-                            } ?: "Atur pengingat")
-                        }
-                        if (reminderAt != null) {
-                            TextButton(onClick = { reminderAt = null }) { Text("Hapus pengingat") }
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        val item = Note(
-                            id = editing?.id ?: System.currentTimeMillis(),
-                            title = title, body = body,
-                            category = if (task) "Tugas" else category,
-                            isTask = task, done = editing?.done ?: false,
-                            reminderAt = reminderAt
-                        )
-                        editing?.let { cancelReminder(context, it.id) }
-                        val index = notes.indexOfFirst { it.id == item.id }
-                        if (index >= 0) notes[index] = item else notes.add(item)
-                        persist()
-                        reminderAt?.let {
-                            if (Build.VERSION.SDK_INT >= 33 &&
-                                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
-                                != PackageManager.PERMISSION_GRANTED) {
-                                activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 701)
-                            }
-                            scheduleReminder(context, item)
-                        }
-                        showEditor = false
-                    }) { Text("Simpan", color = Color(0xFFE5A900)) }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showEditor = false }) { Text("Batal") }
-                }
-            )
-        }
-
-        if (info != null) {
-            AlertDialog(
-                onDismissRequest = { info = null },
-                confirmButton = { TextButton(onClick = { info = null }) { Text("OK") } },
-                text = { Text(info ?: "") }
-            )
-        }
-    }
-}
+                                            Icon(
+                                                Icons.Default.Notifications,
+                                                null,
+                                                tint = XiaomiYellow,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(Modifi
