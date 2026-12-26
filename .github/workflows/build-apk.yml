@@ -17,39 +17,30 @@ jobs:
     timeout-minutes: 30
 
     steps:
-      # 1. Download source code
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Setup Java
-      - name: Setup Java 17
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
 
-      # 3. Setup Gradle
-      - name: Setup Gradle 8.9
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      # 4. Setup Android SDK
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
 
-      # 5. Accept SDK licenses
-      - name: Accept Android SDK licenses
-        run: yes | sdkmanager --licenses
-
-      # 6. Build APK
-      - name: Build Debug APK
+      - name: Build APK
         working-directory: MI_Notes_Android
         run: gradle assembleDebug
 
-      # 7. Upload APK
-      - name: Upload MI Catatan APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: MI-Catatan-APK
