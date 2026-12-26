@@ -474,19 +474,22 @@ fun MiNotesApp() {
                                         Text(note.body, color = muted, maxLines = 2)
                                     }
                                     Spacer(Modifier.height(7.dp))
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            if (note.isTask) "Tugas" else note.category,
-                                            color = XiaomiYellow,
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                        note.reminderAt?.let { reminder ->
-    Spacer(Modifier.width(8.dp))
-    Icon(
-        Icons.Default.Notifications,
-        null,
-        tint = XiaomiYellow,
-        modifier = Modifier.size(14.dp)
+
+Row(verticalAlignment = Alignment.CenterVertically) {
+    Text(
+        if (note.isTask) "Tugas" else note.category,
+        color = XiaomiYellow,
+        style = MaterialTheme.typography.labelSmall
     )
-    Spacer(Modifier.width(4.dp))
-                                        }
+
+    note.reminderAt?.let { reminder ->
+        Spacer(Modifier.width(8.dp))
+        Icon(
+            Icons.Default.Notifications,
+            null,
+            tint = XiaomiYellow,
+            modifier = Modifier.size(14.dp)
+        )
+        Spacer(Modifier.width(4.dp))
+    }
+}
