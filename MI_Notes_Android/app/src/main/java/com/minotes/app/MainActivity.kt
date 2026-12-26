@@ -481,11 +481,12 @@ fun MiNotesApp() {
                                             style = MaterialTheme.typography.labelSmall
                                         )
                                         note.reminderAt?.let { reminder ->
-                                            Spacer(Modifier.width(8.dp))
-                                            Icon(
-                                                Icons.Default.Notifications,
-                                                null,
-                                                tint = XiaomiYellow,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Spacer(Modifi
+    Spacer(Modifier.width(8.dp))
+    Icon(
+        Icons.Default.Notifications,
+        null,
+        tint = XiaomiYellow,
+        modifier = Modifier.size(14.dp)
+    )
+    Spacer(Modifier.width(4.dp))
+                                        }
