@@ -493,3 +493,282 @@ Row(verticalAlignment = Alignment.CenterVertically) {
         Spacer(Modifier.width(4.dp))
     }
 }
+
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showEditor) {
+            val current = editing
+            var title by remember(current) {
+                mutableStateOf(current?.title ?: "")
+            }
+            var body by remember(current) {
+                mutableStateOf(current?.body ?: "")
+            }
+            var category by remember(current) {
+                mutableStateOf(current?.category ?: "Umum")
+            }
+            var isTask by remember(current) {
+                mutableStateOf(current?.isTask ?: false)
+            }
+            var reminderAt by remember(current) {
+                mutableStateOf(current?.reminderAt)
+            }
+
+            AlertDialog(
+                onDismissRequest = { showEditor = false },
+                title = {
+                    Text(if (current == null) "Catatan Baru" else "Edit Catatan")
+                },
+                text = {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = title,
+                            onValueChange = { title = it },
+                            label = { Text("Judul") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        OutlinedTextField(
+                            value = body,
+                            onValueChange = { body = it },
+                            label = { Text("Isi catatan") },
+                            modifier = Modifier.fillMaxWidth(),
+                            minLines = 3
+                        )
+
+                        OutlinedTextField(
+                            value = category,
+                            onValueChange = { category = it },
+                            label = { Text("Kategori") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = isTask,
+                                onCheckedChange = { isTask = it }
+                            )
+                            Text("Jadikan sebagai tugas")
+                        }
+
+                        TextButton(
+                            onClick = {
+                                val calendar = Calendar.getInstance()
+                                reminderAt?.let {
+                                    calendar.timeInMillis = it
+                                }
+
+                                DatePickerDialog(
+                                    context,
+                                    { _, year, month, day ->
+                                        calendar.set(
+                                            Calendar.YEAR, year
+                                        )
+                                        calendar.set(
+                                            Calendar.MONTH, month
+                                        )
+                                        calendar.set(
+                                            Calendar.DAY_OF_MONTH, day
+                                        )
+
+                                        TimePickerDialog(
+                                            context,
+                                            { _, hour, minute ->
+                                                calendar.set(
+                                                    Calendar.HOUR_OF_DAY, hour
+                                                )
+                                                calendar.set(
+                                                    Calendar.MINUTE, minute
+                                                )
+                                                calendar.set(
+                                                    Calendar.SECOND, 0
+                                                )
+                                                reminderAt =
+                                                    calendar.timeInMillis
+                                            },
+                                            calendar.get(Calendar.HOUR_OF_DAY),
+                                            calendar.get(Calendar.MINUTE),
+                                            true
+                                        ).show()
+                                    },
+                                    calendar.get(Calendar.YEAR),
+                                    calendar.get(Calendar.MONTH),
+                                    calendar.get(Calendar.DAY_OF_MONTH)
+                                ).show()
+                            }
+                        ) {
+                            Icon(
+                                Icons.Default.Notifications,
+                                null
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (reminderAt == null)
+                                    "Atur pengingat"
+                                else
+                                    SimpleDateFormat(
+                                        "dd MMM yyyy, HH:mm",
+                                        Locale.getDefault()
+                                    ).format(Date(reminderAt!!))
+                            )
+                        }
+
+                        if (reminderAt != null) {
+                            TextButton(
+                                onClick = { reminderAt = null }
+                            ) {
+                                Text("Hapus pengingat")
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            if (title.isNotBlank() || body.isNotBlank()) {
+                                val note = Note(
+                                    id = current?.id
+                                        ?: System.currentTimeMillis(),
+                                    title = title,
+                                    body = body,
+                                    category = category.ifBlank { "Umum" },
+                                    isTask = isTask,
+                                    done = current?.done ?: false,
+                                    updated = System.currentTimeMillis(),
+                                    reminderAt = reminderAt
+                                )
+
+                                if (current != null) {
+                                    cancelReminder(context, current.id)
+                                    val index = notes.indexOfFirst {
+                                        it.id == current.id
+                                    }
+                                    if (index >= 0) {
+                                        notes[index] = note
+                                    }
+                                } else {
+                                    notes.add(note)
+                                }
+
+                                reminderAt?.let {
+                                    scheduleReminder(context, note)
+                                }
+
+                                persist()
+                                showEditor = false
+                                editing = null
+                            }
+                        }
+                    ) {
+                        Text("Simpan")
+                    }
+                },
+                dismissButton = {
+                    Row {
+                        if (current != null) {
+                            TextButton(
+                                onClick = {
+                                    cancelReminder(context, current.id)
+                                    notes.removeAll {
+                                        it.id == current.id
+                                    }
+                                    persist()
+                                    showEditor = false
+                                    editing = null
+                                }
+                            ) {
+                                Text(
+                                    "Hapus",
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+
+                        TextButton(
+                            onClick = {
+                                showEditor = false
+                                editing = null
+                            }
+                        ) {
+                            Text("Batal")
+                        }
+                    }
+                }
+            )
+        }
+
+        if (showQuickTask) {
+            var taskTitle by remember {
+                mutableStateOf("")
+            }
+
+            AlertDialog(
+                onDismissRequest = {
+                    showQuickTask = false
+                },
+                title = {
+                    Text("Tugas Cepat")
+                },
+                text = {
+                    OutlinedTextField(
+                        value = taskTitle,
+                        onValueChange = { taskTitle = it },
+                        label = { Text("Nama tugas") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            if (taskTitle.isNotBlank()) {
+                                notes.add(
+                                    Note(
+                                        id = System.currentTimeMillis(),
+                                        title = taskTitle,
+                                        body = "",
+                                        category = "Tugas",
+                                        isTask = true
+                                    )
+                                )
+                                persist()
+                                showQuickTask = false
+                            }
+                        }
+                    ) {
+                        Text("Tambah")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            showQuickTask = false
+                        }
+                    ) {
+                        Text("Batal")
+                    }
+                }
+            )
+        }
+
+        info?.let { message ->
+            AlertDialog(
+                onDismissRequest = { info = null },
+                title = { Text("MI Catatan") },
+                text = { Text(message) },
+                confirmButton = {
+                    TextButton(onClick = { info = null }) {
+                        Text("OK")
+                    }
+                }
+            )
+        }
+    }
+}
